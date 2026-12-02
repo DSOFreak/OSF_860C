@@ -195,6 +195,10 @@ static uint16_t ui16_walk_assist_erps_target = 0;
 static uint16_t ui16_walk_assist_erps_min = 0;
 static uint16_t ui16_walk_assist_erps_max = 0;
 static uint8_t ui8_walk_assist_speed_flag = 0;
+// value of ui32_wheel_speed_sensor_ticks_total from which the measured period lies fully after the start of walk assist
+static uint32_t ui32_walk_assist_ticks_total_valid = 0;
+// 1 = ui16_wheel_speed_x10 is the last measured period, 0 = it is decaying because the next pulse is late (or it is 0)
+static uint8_t ui8_wheel_speed_fresh = 0;
 
 // startup boost
 static uint8_t ui8_startup_boost_enabled = 0;
@@ -1247,7 +1251,14 @@ static void apply_walk_assist(void)
 			ui8_walk_assist_adj_delay = WALK_ASSIST_ADJ_DELAY_STARTUP;
 			
 			if (ui8_walk_assist_duty_cycle_counter++ > ui8_walk_assist_adj_delay) {
-				if (ui16_wheel_speed_x10) {
+				// Calibrate only on a period that was measured fully after walk assist started. A period that
+				// spans the stop before it (up to 7.6 s) reads far too low and would give a far too high erps target.
+				// Such a period: hold the duty cycle. A decaying speed (pulse late) counts as no speed, as before.
+				if ((ui8_wheel_speed_fresh)
+				  && ((int32_t)(ui32_wheel_speed_sensor_ticks_total - ui32_walk_assist_ticks_total_valid) < 0)) {
+					// wait for the next pulse
+				}
+				else if (ui8_wheel_speed_fresh) {
 					if (ui16_wheel_speed_x10 > WALK_ASSIST_WHEEL_SPEED_MIN_DETECT_X10) {
 						ui8_walk_assist_duty_cycle_target--;
 					}
@@ -1607,12 +1618,24 @@ static void apply_speed_limit(void)
 static void calc_wheel_speed(void)
 {
     // calc wheel speed (km/h x10)
-    if (ui16_wheel_speed_sensor_ticks) {
-        uint16_t ui16_tmp = ui16_wheel_speed_sensor_ticks;
-        // rps = PWM_CYCLES_SECOND / ui16_wheel_speed_sensor_ticks (rev/sec)
+    // Read the running counter first, then the period. A pulse in between then gives the new period
+    // (it is >= the counter read before), a time-out in between gives 0. The other order would mix
+    // the old short period with a counter of 0 and show the old speed for one cycle.
+    uint32_t ui32_since_pulse = ui32_wheel_speed_sensor_ticks_counter;
+    uint32_t ui32_tmp = ui32_wheel_speed_sensor_ticks;
+    ui8_wheel_speed_fresh = (ui32_tmp && (ui32_since_pulse <= ui32_tmp)) ? 1 : 0;
+    if (ui32_tmp) {
+        // The next pulse is late: the wheel is slower than the last measured period says.
+        // The time since the last pulse is an upper bound for the speed, so use it. This can only
+        // lower the speed, never raise it. Without it the last speed is held until the time-out
+        // (WHEEL_SPEED_SENSOR_TICKS_COUNTER_MIN) after a quick stop.
+        if (ui32_since_pulse > ui32_tmp) {
+            ui32_tmp = ui32_since_pulse;
+        }
+        // rps = PWM_CYCLES_SECOND / ui32_wheel_speed_sensor_ticks (rev/sec)
         // km/h*10 = rps * ui16_wheel_perimeter * ((3600 / (1000 * 1000)) * 10)
         // !!!warning if PWM_CYCLES_SECOND is not a multiple of 1000
-        ui16_wheel_speed_x10 = (uint16_t)(((uint32_t) ui16_wheel_perimeter * ((PWM_CYCLES_SECOND/1000)*36U)) / ui16_tmp);
+        ui16_wheel_speed_x10 = (uint16_t)(((uint32_t) ui16_wheel_perimeter * ((PWM_CYCLES_SECOND/1000)*36U)) / ui32_tmp);
     }
 	else {
 		#if WHEEL_SPEED_SENSOR_SIMULATION
@@ -1627,6 +1650,10 @@ static void calc_wheel_speed(void)
 	}
 	if (ui8_wheel_speed_simulate > 0){ 
 		ui16_wheel_speed_x10 = ui8_wheel_speed_simulate * 10;
+		ui8_wheel_speed_fresh = 1;
+	}
+	if (!ui16_wheel_speed_x10) {
+		ui8_wheel_speed_fresh = 0; // it is used as a divisor
 	}
 }
 
@@ -2776,6 +2803,10 @@ static void communications_process_packages(uint8_t ui8_frame_type)
 		if (!ui8_walk_assist) {
 			// reset walk assist speed flag
 			ui8_walk_assist_speed_flag = 0;
+			// first fully new period: the next one if the wheel is stopped, else the one after
+			// (the running period started before walk assist)
+			ui32_walk_assist_ticks_total_valid = ui32_wheel_speed_sensor_ticks_total
+				+ ((ui32_wheel_speed_sensor_ticks || ui32_wheel_speed_sensor_ticks_counter) ? 2U : 1U);
 		}
 		// wheel max speed (SPEED_CEIL: hard ceiling), 0 = no assist; otherwise clamped to WHEEL_SPEED_MAX_MIN..MAX
 		ui8_temp = ui8_rx_buffer[9];

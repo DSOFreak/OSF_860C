@@ -129,8 +129,12 @@ const static uint8_t ui8_pas_old_valid_state[4] = { 0x01, 0x03, 0x00, 0x02 };
 uint8_t ui8_pas_counter = 0; // counter to detect a full pedal rotation (after 20 valid transitions)
 
 // wheel speed sensor
-volatile uint16_t ui16_wheel_speed_sensor_ticks = 0;
-volatile uint16_t ui16_wheel_speed_sensor_ticks_counter_min = 0;
+// 32 bits: the time-out (WHEEL_SPEED_SENSOR_TICKS_COUNTER_MIN) is above 65535 ticks
+volatile uint32_t ui32_wheel_speed_sensor_ticks = 0;
+volatile uint32_t ui32_wheel_speed_sensor_ticks_counter_min = 0;
+// ticks since the last speed sensor pulse (0 while not started). Read by calc_wheel_speed()
+// to let the speed decay when the next pulse is late.
+volatile uint32_t ui32_wheel_speed_sensor_ticks_counter = 0;
 volatile uint32_t ui32_wheel_speed_sensor_ticks_total = 0;
 
 
@@ -939,7 +943,6 @@ __RAM_FUNC void CCU80_1_IRQHandler(){ // called when ccu8 Slice 3 reaches 840  c
         // Wheel speed sensor detection
         // 
         
-        static uint16_t ui16_wheel_speed_sensor_ticks_counter;
         static uint8_t ui8_wheel_speed_sensor_ticks_counter_started;
         static uint8_t ui8_wheel_speed_sensor_pin_state_old;
 
@@ -947,13 +950,15 @@ __RAM_FUNC void CCU80_1_IRQHandler(){ // called when ccu8 Slice 3 reaches 840  c
         //ui8_temp = WHEEL_SPEED_SENSOR__PORT->IDR & WHEEL_SPEED_SENSOR__PIN; // in tsdz2
         uint8_t ui8_in_speed_pin_state = (uint8_t) XMC_GPIO_GetInput(IN_SPEED_PORT, IN_SPEED_PIN);
         // check wheel speed sensor ticks counter min value
-		if (ui16_wheel_speed_sensor_ticks) { 
-            ui16_wheel_speed_sensor_ticks_counter_min = ui16_wheel_speed_sensor_ticks >> 3; 
-        } else {
-            ui16_wheel_speed_sensor_ticks_counter_min = WHEEL_SPEED_SENSOR_TICKS_COUNTER_MIN >> 3; // =39932/8= 4991
-        } 
+		// debounce: ignore edges for 1/8 of the last period, at most WHEEL_SPEED_SENSOR_DEBOUNCE_TICKS_MAX
+		// (same 0.26 s as before the longer time-out, so a quick start after a slow period is not missed)
+		ui32_wheel_speed_sensor_ticks_counter_min = ui32_wheel_speed_sensor_ticks >> 3;
+		if ((!ui32_wheel_speed_sensor_ticks) ||
+		  (ui32_wheel_speed_sensor_ticks_counter_min > WHEEL_SPEED_SENSOR_DEBOUNCE_TICKS_MAX)) {
+            ui32_wheel_speed_sensor_ticks_counter_min = WHEEL_SPEED_SENSOR_DEBOUNCE_TICKS_MAX;
+        }
 		if (!ui8_wheel_speed_sensor_ticks_counter_started ||
-		  (ui16_wheel_speed_sensor_ticks_counter > ui16_wheel_speed_sensor_ticks_counter_min)) { 
+		  (ui32_wheel_speed_sensor_ticks_counter > ui32_wheel_speed_sensor_ticks_counter_min)) { 
 			// check if wheel speed sensor pin state has changed
 			if (ui8_in_speed_pin_state != ui8_wheel_speed_sensor_pin_state_old) {
 				// update old wheel speed sensor pin state
@@ -966,14 +971,14 @@ __RAM_FUNC void CCU80_1_IRQHandler(){ // called when ccu8 Slice 3 reaches 840  c
 						ui8_wheel_speed_sensor_ticks_counter_started = 1;
 					} else {
 						// check if wheel speed sensor ticks counter is out of bounds
-						if (ui16_wheel_speed_sensor_ticks_counter < WHEEL_SPEED_SENSOR_TICKS_COUNTER_MAX) { // 164
-							ui16_wheel_speed_sensor_ticks = 0;
-							ui16_wheel_speed_sensor_ticks_counter = 0;
+						if (ui32_wheel_speed_sensor_ticks_counter < WHEEL_SPEED_SENSOR_TICKS_COUNTER_MAX) { // 164
+							ui32_wheel_speed_sensor_ticks = 0;
+							ui32_wheel_speed_sensor_ticks_counter = 0;
 							ui8_wheel_speed_sensor_ticks_counter_started = 0;
 						} else {
                             // a valid time occured : save the counter with the enlapse time * 55usec
-							ui16_wheel_speed_sensor_ticks = ui16_wheel_speed_sensor_ticks_counter; 
-							ui16_wheel_speed_sensor_ticks_counter = 0;
+							ui32_wheel_speed_sensor_ticks = ui32_wheel_speed_sensor_ticks_counter; 
+							ui32_wheel_speed_sensor_ticks_counter = 0;
                             ++ui32_wheel_speed_sensor_ticks_total; // used only in 860C version
 						}
 					}
@@ -983,12 +988,12 @@ __RAM_FUNC void CCU80_1_IRQHandler(){ // called when ccu8 Slice 3 reaches 840  c
 
         // increment and also limit the ticks counter
         if (ui8_wheel_speed_sensor_ticks_counter_started) {
-            if (ui16_wheel_speed_sensor_ticks_counter < WHEEL_SPEED_SENSOR_TICKS_COUNTER_MIN) { // 39932 ; so when speed is more than a min
-                ++ui16_wheel_speed_sensor_ticks_counter; // increase counter
+            if (ui32_wheel_speed_sensor_ticks_counter < WHEEL_SPEED_SENSOR_TICKS_COUNTER_MIN) { // so when speed is more than a min
+                ++ui32_wheel_speed_sensor_ticks_counter; // increase counter
             } else {
                 // reset variables
-                ui16_wheel_speed_sensor_ticks = 0;
-                ui16_wheel_speed_sensor_ticks_counter = 0;
+                ui32_wheel_speed_sensor_ticks = 0;
+                ui32_wheel_speed_sensor_ticks_counter = 0;
                 ui8_wheel_speed_sensor_ticks_counter_started = 0;
             }
         }

@@ -46,7 +46,8 @@ extern volatile uint8_t ui8_pas_new_transition;
 extern volatile uint16_t ui16_cadence_sensor_ticks;
 
 // wheel speed sensor
-extern volatile uint16_t ui16_wheel_speed_sensor_ticks;
+extern volatile uint32_t ui32_wheel_speed_sensor_ticks;
+extern volatile uint32_t ui32_wheel_speed_sensor_ticks_counter;
 extern volatile uint32_t ui32_wheel_speed_sensor_ticks_total;
 
 // battery soc

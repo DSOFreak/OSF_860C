@@ -170,7 +170,11 @@ extern uint8_t ui8_reset_cause; // SCU RSTSTAT at boot (main.c)
 
 // Wheel speed sensor
 #define WHEEL_SPEED_SENSOR_TICKS_COUNTER_MAX			(uint16_t)((uint32_t)PWM_CYCLES_SECOND*10U/1157U)   // 164 at 19 khz (135 at 15,625KHz) something like 200 m/h with a 6'' wheel
-#define WHEEL_SPEED_SENSOR_TICKS_COUNTER_MIN			(uint16_t)((uint32_t)PWM_CYCLES_SECOND*1000U/477U) // 32767@15625KHz could be a bigger number but will make for a slow detection of stopped wheel speed
+// Longest pulse period that still counts as moving: 7.6 s = 1 km/h with a 2.1 m wheel (144757 ticks, needs 32 bits).
+// Was 2.1 s (3.6 km/h). The long time-out is fine because calc_wheel_speed() lets the speed decay
+// while the next pulse is late.
+#define WHEEL_SPEED_SENSOR_TICKS_COUNTER_MIN			((uint32_t)PWM_CYCLES_SECOND*76U/10U)
+#define WHEEL_SPEED_SENSOR_DEBOUNCE_TICKS_MAX			((uint32_t)PWM_CYCLES_SECOND*1000U/477U/8U) // 4991 = 0.26 s
 
 #define WHEEL_SPEED_SENSOR_SIMULATION					0
 
